@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bizora</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f6;--card:#fff;--ink:#14213d;--mute:#5b6478;--line:#d5dce6;--brand:#1f3a93;--sun:#ffb000;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1526;--card:#19213a;--ink:#eef1f8;--mute:#a4aec6;--line:#303a59;--brand:#8ea6ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px 14px 90px}
+h1{margin:0;font-size:1.3rem;color:var(--brand)}h2{font-size:1.1rem;margin:24px 0 8px}
+.till{background:#1f3a93;color:#fff;border-radius:14px;padding:18px;margin-top:12px;border-bottom:6px solid var(--sun)}
+.till b{display:block;font-size:2.4rem;font-weight:800}
+.till div{display:flex;justify-content:space-between;margin-top:6px}
+form,.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;margin:4px 0;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{background:var(--sun);color:#14213d;border:0;font-weight:600;cursor:pointer}
+.row{display:flex;gap:8px}
+.item{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.item small{display:block;color:var(--mute)}
+.item button{width:auto;padding:6px 10px;margin:0 0 0 4px;background:var(--bg);color:var(--ink)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:4px}
+nav button{background:none;color:var(--mute);margin:0;font-size:.85rem;padding:12px 2px}
+nav button.on{color:var(--brand);font-weight:800}
+</style>
+</head>
+<body>
+<main><h1 id="biz">Bizora</h1><div id="view"></div></main>
+<nav id="nav"></nav>
+<script>
+const KEY='bizora-v1';
+let db={name:'',sales:[],expenses:[],stock:[]},tab='Today',period='day',pick='';
+try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const $=id=>document.getElementById(id);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){$('biz').textContent='Not saved: browser storage is blocked'}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const ksh=n=>'KSh '+Math.round(n).toLocaleString();
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+function totals(key){
+ const s=db.sales.filter(x=>x.date.startsWith(key)),e=db.expenses.filter(x=>x.date.startsWith(key));
+ const sales=sum(s,x=>x.total),cost=sum(s,x=>x.cost),exp=sum(e,x=>x.amount);
+ return{s,e,sales,cost,exp,profit:sales-cost-exp,mpesa:sum(s.filter(x=>x.pay==='M-Pesa'),x=>x.total)};
+}
+const till=(t,label)=>`<div class="till">${label}<b>${ksh(t.profit)}</b><div><span>Sales</span><span>${ksh(t.sales)}</span></div><div><span>Cost of stock sold</span><span>${ksh(t.cost)}</span></div><div><span>Expenses</span><span>${ksh(t.exp)}</span></div><div><span>Received by M-Pesa</span><span>${ksh(t.mpesa)}</span></div></div>`;
+const row=(a,b,btns='')=>`<div class="item"><span>${a}<small>${b}</small></span><span>${btns}</span></div>`;
+const saleRow=x=>row(`${esc(x.item)} × ${x.qty}: ${ksh(x.total)}`,`${x.date} ${x.pay} ${esc(x.code)}`,`<button onclick="receipt(${x.id})">Receipt</button><button onclick="del('sales',${x.id})">Delete</button>`);
+const views={
+Today(){const t=totals(today());return till(t,"Today's profit")+`
+<h2>Record a sale</h2><form onsubmit="addSale(event)">
+<select name="sid" onchange="fill(this)"><option value="">Service or other item</option>${db.stock.map(i=>`<option value="${i.id}">${esc(i.name)} (${i.qty} left)</option>`).join('')}</select>
+<input name="item" placeholder="What was sold, e.g. Haircut" required>
+<div class="row"><input name="qty" type="number" min="1" value="1" required><input name="price" type="number" min="0" step="any" placeholder="Price each" required></div>
+<select name="pay"><option>Cash</option><option>M-Pesa</option></select>
+<textarea name="sms" placeholder="For M-Pesa: paste the confirmation SMS or type the code"></textarea>
+<input name="phone" type="tel" placeholder="Customer WhatsApp, e.g. 0712345678">
+<button>Save sale</button></form>
+<h2>Record an expense</h2><form onsubmit="addExp(event)"><input name="what" placeholder="e.g. Rent, electricity" required><input name="amount" type="number" min="1" step="any" placeholder="Amount (KSh)" required><button>Save expense</button></form>
+<h2>Today's records</h2>${t.s.map(saleRow).join('')}${t.e.map(x=>row(esc(x.what),'Expense '+ksh(x.amount),`<button onclick="del('expenses',${x.id})">Delete</button>`)).join('')||(t.s.length?'':'Nothing recorded yet.')}`},
+Stock(){return`<h2>Add or restock an item</h2><form onsubmit="addStock(event)"><input name="name" placeholder="Item name" required><div class="row"><input name="qty" type="number" min="0" placeholder="Quantity added" required><input name="buy" type="number" min="0" step="any" placeholder="Buying price" required></div><input name="sell" type="number" min="0" step="any" placeholder="Selling price" required><button>Save item</button></form><h2>Stock</h2>${db.stock.map(i=>row(esc(i.name)+(i.qty<=5?' ⚠️ low':''),`${i.qty} left, buy ${ksh(i.buy)}, sell ${ksh(i.sell)}`,`<button onclick="del('stock',${i.id})">Delete</button>`)).join('')||'Add your first item above.'}`},
+'M-Pesa'(){const m=db.sales.filter(x=>x.pay==='M-Pesa');return`<h2>M-Pesa payments: ${ksh(sum(m,x=>x.total))}</h2>${m.map(saleRow).join('')||'M-Pesa sales will show here.'}`},
+Reports(){const key=pick||(period==='day'?today():today().slice(0,7)),t=totals(key);
+const days=[...new Set([...t.s,...t.e].map(x=>x.date))].sort().reverse();
+return`<div class="row"><select onchange="period=this.value;pick='';draw()"><option value="day">Daily</option><option value="month" ${period==='month'?'selected':''}>Monthly</option></select><input type="${period==='day'?'date':'month'}" value="${key}" onchange="pick=this.value;draw()"></div>${till(t,'Profit for '+key)}${period==='month'?days.map(d=>{const x=totals(d);return row(d,`Sales ${ksh(x.sales)}, profit ${ksh(x.profit)}`)}).join(''):''}<button onclick="csv('${key}')">Download report (CSV)</button>`},
+Settings(){return`<h2>Business name</h2><input value="${esc(db.name)}" onchange="db.name=this.value;save();draw()"><h2>Backup</h2><div class="box">Records stay on this device only. Download a backup often.<button onclick="download('bizora-backup.json',JSON.stringify(db))">Download backup</button><label>Restore a backup<input type="file" accept=".json" onchange="restore(this)"></label></div>`}
+};
+function draw(){
+ $('biz').textContent=db.name?db.name+' on Bizora':'Bizora';
+ $('view').innerHTML=views[tab]();
+ $('nav').innerHTML=Object.keys(views).map(k=>`<button class="${k===tab?'on':''}" onclick="tab='${k}';draw();scrollTo(0,0)">${k}</button>`).join('');
+}
+const data=e=>{e.preventDefault();return Object.fromEntries(new FormData(e.target))};
+function fill(s){const i=db.stock.find(i=>i.id==s.value);s.form.item.value=i?i.name:'';s.form.price.value=i?i.sell:''}
+function addSale(e){
+ const f=data(e),i=db.stock.find(i=>i.id==f.sid),qty=+f.qty,total=qty*f.price;
+ if(i&&qty>i.qty)return alert(`Only ${i.qty} left in stock.`);
+ let code='';
+ if(f.pay==='M-Pesa'){
+  code=(f.sms.toUpperCase().match(/\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}\b/)||[''])[0];
+  if(!code)return alert('Add the 10-character M-Pesa code.');
+  if(db.sales.some(x=>x.code===code))return alert('This M-Pesa code was already used.');
+  const paid=f.sms.match(/Ksh\s?([\d,]+(\.\d+)?)/i);
+  if(paid&&+paid[1].replace(/,/g,'')<total&&!confirm('The SMS amount is less than the sale total. Save anyway?'))return;
+ }
+ if(i)i.qty-=qty;
+ const sale={id:Date.now(),date:today(),item:f.item,qty,total,cost:i?i.buy*qty:0,sid:i?i.id:'',pay:f.pay,code,phone:f.phone};
+ db.sales.unshift(sale);save();draw();
+ if(f.phone)receipt(sale.id);
+}
+function addExp(e){const f=data(e);db.expenses.unshift({id:Date.now(),date:today(),what:f.what,amount:+f.amount});save();draw()}
+function addStock(e){
+ const f=data(e),i=db.stock.find(i=>i.name.toLowerCase()===f.name.trim().toLowerCase());
+ if(i)Object.assign(i,{qty:i.qty+ +f.qty,buy:+f.buy,sell:+f.sell});
+ else db.stock.push({id:Date.now(),name:f.name.trim(),qty:+f.qty,buy:+f.buy,sell:+f.sell});
+ save();draw();
+}
+function del(list,id){
+ if(!confirm('Delete this record?'))return;
+ const x=db[list].find(x=>x.id===id);
+ if(list==='sales'){const i=db.stock.find(i=>i.id===x.sid);if(i)i.qty+=x.qty}
+ db[list]=db[list].filter(y=>y!==x);save();draw();
+}
+function receipt(id){
+ const x=db.sales.find(x=>x.id===id);
+ const text=`*${db.name||'Bizora'}* receipt\n${x.date}\n${x.item} x ${x.qty}\nTotal: ${ksh(x.total)}\nPaid by ${x.pay} ${x.code}\nThank you!`;
+ const phone=x.phone.replace(/\D/g,'').replace(/^0/,'254');
+ if(confirm('Open WhatsApp to send this receipt?\n\n'+text))location.href=`https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+}
+function download(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text]));a.download=name;a.click()}
+function csv(key){
+ const t=totals(key),q=v=>'"'+String(v).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
+ const rows=[['Date','Type','Details','Amount','Payment','Code'],...t.s.map(x=>[x.date,'Sale',x.item+' x '+x.qty,x.total,x.pay,x.code]),...t.e.map(x=>[x.date,'Expense',x.what,x.amount,'','']),['','Profit','',t.profit,'','']];
+ download(`bizora-${key}.csv`,rows.map(r=>r.map(q).join(',')).join('\n'));
+}
+function restore(input){
+ input.files[0].text().then(t=>{const d=JSON.parse(t);if(!Array.isArray(d.sales)||!Array.isArray(d.stock)||!Array.isArray(d.expenses))throw 0;
+ if(confirm('Replace all records with this backup?')){db=d;save();draw()}}).catch(()=>alert('That is not a Bizora backup file.'));
+}
+draw();
+</script>
+</body>
+</html>
